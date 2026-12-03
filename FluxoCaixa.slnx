@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/FluxoCaixa.Consolidado.Api/FluxoCaixa.Consolidado.Api.csproj" />
+    <Project Path="src/FluxoCaixa.Consolidado.Domain/FluxoCaixa.Consolidado.Domain.csproj" />
+    <Project Path="src/FluxoCaixa.Consolidado.Worker/FluxoCaixa.Consolidado.Worker.csproj" />
+    <Project Path="src/FluxoCaixa.Contracts/FluxoCaixa.Contracts.csproj" />
+    <Project Path="src/FluxoCaixa.Lancamentos.Api/FluxoCaixa.Lancamentos.Api.csproj" />
+    <Project Path="src/FluxoCaixa.Lancamentos.Domain/FluxoCaixa.Lancamentos.Domain.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/FluxoCaixa.Consolidado.Tests/FluxoCaixa.Consolidado.Tests.csproj" />
+    <Project Path="tests/FluxoCaixa.Lancamentos.Tests/FluxoCaixa.Lancamentos.Tests.csproj" />
+  </Folder>
+</Solution>
