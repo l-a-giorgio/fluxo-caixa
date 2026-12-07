@@ -101,8 +101,7 @@ Princípios aplicados:
 
 | Evento | Produtor | Consumidor | Propósito |
 |--------|----------|------------|-----------|
-| LancamentoRegistrado | Lançamentos | Consolidado | Atualizar o saldo do dia de competência (inclui ajustes) |
-| LancamentoEstornado | Lançamentos | Consolidado | Reverter o efeito do lançamento original no saldo |
+| LancamentoRegistrado (Natureza: Credito ou Débito) | Lançamentos | Consolidado | Atualizar o saldo do dia de competência ou reverter o efeito do lançamento original no saldo |
 | DiaFechado | Lançamentos | Consolidado | Marcar o saldo do dia como definitivo |
 
 ### 6.3 Mapa de contexto
@@ -110,8 +109,8 @@ Princípios aplicados:
 ```mermaid
 flowchart LR
     IA[Identidade e Acesso<br/>Genérico]
-    L[Lançamentos<br/>Core]
-    C[Consolidado<br/>Core]
+    L[Lançamentos<br/>Principal]
+    C[Consolidado<br/>Principal]
 
     IA -- autenticação e perfis --> L
     IA -- autenticação e perfis --> C
