@@ -1,5 +1,11 @@
+### Roteiro completo de testes — ver docs/roteiro-de-testes.md
+### Ajuste as datas abaixo para a data de execução (fuso America/Sao_Paulo).
+
 @lancamentos = http://localhost:5001
 @consolidado = http://localhost:5002
+@anteontem = 2026-12-05
+@ontem = 2026-12-06
+@hoje = 2026-12-07
 
 ### 1. Token do Lançador
 # @name lancador
@@ -22,14 +28,14 @@ Content-Type: application/json
 
 { "usuario": "carla", "perfil": "Auditor" }
 
-### 4. Saldo de abertura, em 06/12 (RN14)
+### 4. Saldo de abertura em @ontem (RN14)
 # @name abertura
 POST {{lancamentos}}/api/lancamentos
 Authorization: Bearer {{lancador.response.body.$.token}}
 Content-Type: application/json
 Idempotency-Key: abertura-001
 
-{ "tipo": "Credito", "valor": 1000.00, "dataCompetencia": "2026-12-06", "descricao": "Saldo de abertura" }
+{ "tipo": "Credito", "valor": 1000.00, "dataCompetencia": "{{ontem}}", "descricao": "Saldo de abertura" }
 
 ### 5. Venda hoje
 POST {{lancamentos}}/api/lancamentos
@@ -37,7 +43,7 @@ Authorization: Bearer {{lancador.response.body.$.token}}
 Content-Type: application/json
 Idempotency-Key: venda-001
 
-{ "tipo": "Credito", "valor": 150.75, "dataCompetencia": "2026-12-07", "descricao": "Venda balcão" }
+{ "tipo": "Credito", "valor": 150.75, "dataCompetencia": "{{hoje}}", "descricao": "Venda balcão" }
 
 ### 6. Repetir a venda (idempotência: 200 com o MESMO id)
 POST {{lancamentos}}/api/lancamentos
@@ -45,7 +51,7 @@ Authorization: Bearer {{lancador.response.body.$.token}}
 Content-Type: application/json
 Idempotency-Key: venda-001
 
-{ "tipo": "Credito", "valor": 150.75, "dataCompetencia": "2026-12-07", "descricao": "Venda balcão" }
+{ "tipo": "Credito", "valor": 150.75, "dataCompetencia": "{{hoje}}", "descricao": "Venda balcão" }
 
 ### 7. Pagamento a fornecedor hoje
 # @name debito
@@ -54,10 +60,10 @@ Authorization: Bearer {{lancador.response.body.$.token}}
 Content-Type: application/json
 Idempotency-Key: fornecedor-001
 
-{ "tipo": "Debito", "valor": 50.25, "dataCompetencia": "2026-12-07", "descricao": "Fornecedor" }
+{ "tipo": "Debito", "valor": 50.25, "dataCompetencia": "{{hoje}}", "descricao": "Fornecedor" }
 
 ### 8. Saldo de hoje (aguarde ~5s após o último lançamento)
-GET {{consolidado}}/api/saldos/2026-12-07
+GET {{consolidado}}/api/saldos/{{hoje}}
 Authorization: Bearer {{auditor.response.body.$.token}}
 
 ### 9. Estornar o pagamento ao fornecedor
@@ -73,14 +79,14 @@ POST {{lancamentos}}/api/fechamentos
 Authorization: Bearer {{lancador.response.body.$.token}}
 Content-Type: application/json
 
-{ "data": "2026-12-06" }
+{ "data": "{{ontem}}" }
 
-### 12. Consolidador fecha até 06/12
+### 12. Consolidador fecha até @ontem
 POST {{lancamentos}}/api/fechamentos
 Authorization: Bearer {{consolidador.response.body.$.token}}
 Content-Type: application/json
 
-{ "data": "2026-12-06" }
+{ "data": "{{ontem}}" }
 
 ### 13. Lançar em dia fechado (deve dar 422: RN05)
 POST {{lancamentos}}/api/lancamentos
@@ -88,39 +94,39 @@ Authorization: Bearer {{lancador.response.body.$.token}}
 Content-Type: application/json
 Idempotency-Key: retroativo-001
 
-{ "tipo": "Debito", "valor": 30, "dataCompetencia": "2026-12-06", "descricao": "Esquecido" }
+{ "tipo": "Debito", "valor": 30, "dataCompetencia": "{{ontem}}", "descricao": "Esquecido" }
 
-### 14. Ajuste: o saldo de abertura correto era 900 (RN08, entra hoje)
+### 14. Ajuste: o saldo de abertura correto era 900 (RN08, entra na data corrente)
 POST {{lancamentos}}/api/lancamentos/{{abertura.response.body.$.id}}/ajustes
 Authorization: Bearer {{consolidador.response.body.$.token}}
 Content-Type: application/json
 
-{ "tipo": "Debito", "valor": 100.00, "justificativa": "Correção do saldo de abertura de 06/12" }
+{ "tipo": "Debito", "valor": 100.00, "justificativa": "Correção do saldo de abertura" }
 
 ### 15. Saldo do período (aguarde ~5s)
-GET {{consolidado}}/api/saldos?de=2026-12-05&ate=2026-12-07
+GET {{consolidado}}/api/saldos?de={{anteontem}}&ate={{hoje}}
 Authorization: Bearer {{auditor.response.body.$.token}}
 
 ### 16. Composição do saldo de hoje
-GET {{consolidado}}/api/saldos/2026-12-07/composicao
+GET {{consolidado}}/api/saldos/{{hoje}}/composicao
 Authorization: Bearer {{auditor.response.body.$.token}}
 
-### 17. Lista de lançamentos (consulta no serviço de Lançamentos)
-GET {{lancamentos}}/api/lancamentos?de=2026-12-01&ate=2026-12-07
+### 17. Lista de lançamentos (serviço de Lançamentos)
+GET {{lancamentos}}/api/lancamentos?de={{anteontem}}&ate={{hoje}}
 Authorization: Bearer {{auditor.response.body.$.token}}
 
-### 18. Venda com o Worker parado
+### 18. Venda com o Worker parado (cenário RNF01)
 POST {{lancamentos}}/api/lancamentos
 Authorization: Bearer {{lancador.response.body.$.token}}
 Content-Type: application/json
 Idempotency-Key: venda-worker-parado
 
-{ "tipo": "Credito", "valor": 200.00, "dataCompetencia": "2026-12-07", "descricao": "Venda com consolidado fora" }
+{ "tipo": "Credito", "valor": 200.00, "dataCompetencia": "{{hoje}}", "descricao": "Venda com consolidado fora" }
 
-### 19. Venda com o RabbitMQ parado
+### 19. Venda com o RabbitMQ parado (cenário RNF07)
 POST {{lancamentos}}/api/lancamentos
 Authorization: Bearer {{lancador.response.body.$.token}}
 Content-Type: application/json
 Idempotency-Key: venda-rabbit-parado
 
-{ "tipo": "Credito", "valor": 80.00, "dataCompetencia": "2026-12-07", "descricao": "Venda com broker fora" }
+{ "tipo": "Credito", "valor": 80.00, "dataCompetencia": "{{hoje}}", "descricao": "Venda com broker fora" }

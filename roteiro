@@ -1,0 +1,261 @@
+# Roteiro de Testes
+
+Este documento descreve, passo a passo, como executar e validar a solução localmente: desde a instalação das ferramentas até os cenários de resiliência, com os resultados esperados em cada etapa.
+
+## 1. O que é validado
+# Roteiro de Testes
+
+Este documento descreve, passo a passo, como executar e validar a solução localmente: desde a instalação das ferramentas até os cenários de resiliência, com os resultados esperados em cada etapa.
+
+## 1. O que é validado
+
+| Cenário | Requisitos cobertos |
+|---------|---------------------|
+| Testes automatizados (unidade) | RN01–RN16, RF01–RF03, RF06 |
+| Fluxo principal via HTTP | RF01–RF13, RN05, RN07, RN08, RN10, RN14, RN17 |
+| Worker (consolidado) parado | **RNF01** (lançamentos disponível sem o consolidado), RNF08 (recuperação) |
+| Broker (RabbitMQ) parado | **RNF07** (outbox transacional: nenhum lançamento deixa de ser consolidado) |
+| Evento repetido / requisição repetida | RNF09, RN17 (idempotência) |
+
+## 2. Pré-requisitos
+
+| Ferramenta | Versão | Observação |
+|------------|--------|------------|
+| .NET SDK | 10.0.x | O arquivo `global.json` fixa a linha 10.0. Verifique com `dotnet --list-sdks` |
+| Docker Desktop | Recente | Precisa estar **aberto** ("Engine running") antes dos comandos `docker` |
+| Git | Recente | Para clonar o repositório |
+| Editor com suporte a `.http` | — | **Visual Studio 2026** (nativo) ou **VS Code** com a extensão **REST Client** |
+| PowerShell | 5.1+ ou 7+ | Para o script de monitoramento (no Mac/Linux, use `pwsh`) |
+
+## 3. Obter o código e executar os testes automatizados
+
+```powershell
+git clone <url-do-repositorio> fluxo-caixa
+cd fluxo-caixa
+dotnet build
+dotnet test
+```
+
+**Resultado esperado:** `26` testes aprovados e `0` com falha.
+
+| Projeto de teste | Testes | O que cobre |
+|------------------|:------:|-------------|
+| `FluxoCaixa.Lancamentos.Tests` | 18 | Validações do lançamento, data futura, dia fechado, estorno, ajuste, fechamento cumulativo |
+| `FluxoCaixa.Consolidado.Tests` | 8 | Movimento de crédito/débito, resultado do dia, saldo de dias sem movimento, preenchimento de período |
+
+## 4. Subir a infraestrutura
+
+Na raiz do repositório, com o Docker Desktop aberto:
+
+```powershell
+docker compose down -v   # garante bancos vazios (apaga dados de execuções anteriores)
+docker compose up -d
+docker compose ps
+```
+
+**Resultado esperado:** os três containers com status `healthy` (aguarde alguns segundos e repita o `docker compose ps`, se necessário).
+
+| Componente | Endereço |
+|------------|----------|
+| PostgreSQL — Lançamentos | `localhost:5432` (banco `lancamentos`, usuário/senha `postgres`) |
+| PostgreSQL — Consolidado | `localhost:5433` (banco `consolidado`, usuário/senha `postgres`) |
+| RabbitMQ | `localhost:5672` |
+| Painel do RabbitMQ | http://localhost:15672 (usuário/senha `guest`) |
+
+## 5. Iniciar o monitoramento dos bancos
+
+O script `scripts/monitorar.ps1` exibe, a cada 3 segundos, o conteúdo dos dois bancos. Ele permite acompanhar o outbox e a consolidação em tempo real.
+
+Conteúdo do script (já incluído no repositório):
+
+```powershell
+# Monitora os bancos de Lançamentos e Consolidado durante os testes.
+# Executar na raiz do projeto. Ctrl+C para sair.
+
+$sqlLancamentos = @'
+SELECT "DataCompetencia" AS data, "Tipo" AS tipo, "Valor" AS valor,
+       "Natureza" AS natureza, "Descricao" AS descricao
+  FROM lancamento
+ ORDER BY "CriadoEm";
+SELECT (SELECT count(*) FROM "OutboxMessage") AS outbox_pendente,
+       (SELECT "DataUltimoFechamento" FROM controle_fechamento) AS ultimo_fechamento;
+'@
+
+$sqlConsolidado = @'
+SELECT data, total_creditos AS creditos, total_debitos AS debitos,
+       resultado_dia AS resultado, saldo_acumulado AS acumulado
+  FROM saldo_diario
+ ORDER BY data;
+SELECT (SELECT count(*) FROM lancamento_consolidado) AS lancamentos_consolidados,
+       (SELECT data_ultimo_fechamento FROM controle_fechamento) AS ultimo_fechamento;
+'@
+
+while ($true) {
+    Clear-Host
+    Write-Host "=== $(Get-Date -Format 'HH:mm:ss') | BANCO DE LANCAMENTOS ===" -ForegroundColor Cyan
+    $sqlLancamentos | docker compose exec -T postgres-lancamentos psql -U postgres -d lancamentos -q
+    Write-Host "=== BANCO DO CONSOLIDADO ===" -ForegroundColor Green
+    $sqlConsolidado | docker compose exec -T postgres-consolidado psql -U postgres -d consolidado -q
+    Start-Sleep -Seconds 3
+}
+```
+
+Em um terminal dedicado, na raiz do repositório:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\monitorar.ps1   # Windows
+pwsh scripts/monitorar.ps1                                       # Mac/Linux
+```
+
+Até os serviços serem iniciados, o monitor exibe `relation "lancamento" does not exist`: as tabelas são criadas na inicialização de cada serviço.
+
+| Coluna | Significado |
+|--------|-------------|
+| `outbox_pendente` | Eventos gravados com o lançamento e ainda não publicados no RabbitMQ (normalmente `0`) |
+| `ultimo_fechamento` | Data do último fechamento. No Consolidado, chega pelo evento `DiaFechado` |
+| `lancamentos_consolidados` | Quantidade de lançamentos já aplicados ao saldo pelo Worker |
+
+## 6. Iniciar os serviços
+
+Abrir 3 terminais (um para cada projeto) na raiz do repositório:
+
+| Terminal | Comando | Indica que está pronto |
+|----------|---------|------------------------|
+| 1 — API de Lançamentos | `dotnet run --project src/FluxoCaixa.Lancamentos.Api --urls http://localhost:5001` | `Now listening on: http://localhost:5001` e `Bus started` |
+| 2 — Worker do Consolidado | `dotnet run --project src/FluxoCaixa.Consolidado.Worker` | `Bus started` |
+| 3 — API do Consolidado | `dotnet run --project src/FluxoCaixa.Consolidado.Api --urls http://localhost:5002` | `Now listening on: http://localhost:5002` |
+
+Avisos `Banco indisponível (tentativa N)` na inicialização pode ocorrer
+
+Com os três terminais ok, o monitor passa a exibir as tabelas (esperado que estejam vazias)
+
+## 7. Arquivo de testes HTTP
+
+O arquivo `src/FluxoCaixa.Lancamentos.Api/FluxoCompleto.http` contém o roteiro completo.
+
+### 7.1 IMPORTANTE! Ajustar as datas antes de executar
+
+No topo do arquivo, a data em que o teste está sendo executado (fuso America/Sao_Paulo):
+
+```http
+@anteontem = 2026-12-05
+@ontem = 2026-12-06
+@hoje = 2026-12-07
+```
+
+O ajuste é necessário porque as regras dependem da data corrente: não se lança em data futura (RN03), só se fecha data anterior à corrente (RN09) e o ajuste é registrado na data corrente (RN08).
+
+### 7.2 Como executar
+
+- **Visual Studio 2026:** abra o arquivo e clique em **Enviar solicitação** acima de cada bloco.
+- **VS Code:** com a extensão REST Client instalada, clique em **Send Request** acima de cada bloco.
+
+Executar os blocos 1, 2 e 3 **primeiro**: eles geram os tokens usados pelos demais. Os tokens são emitidos pelo endpoint `/dev/token`, que existe apenas em ambiente de desenvolvimento e substitui o provedor de identidade no MVP.
+
+| Bloco nomeado | Usado por |
+|---------------|-----------|
+| `lancador` (bloco 1) | Registros e estornos |
+| `consolidador` (bloco 2) | Fechamento e ajuste |
+| `auditor` (bloco 3) | Consultas |
+| `abertura` (bloco 4) | Ajuste (bloco 14) |
+| `debito` (bloco 7) | Estornos (blocos 9 e 10) |
+
+## 8. Cenário principal
+
+Execute os blocos na ordem. O **saldo de hoje** refere-se à linha da data `@hoje` na tabela `saldo_diario` do monitor.
+
+> As consultas ao saldo usam cache de 5 segundos (RNF06). Se uma consulta vier desatualizada, aguarde 5 segundos e repita.
+
+| Bloco | Ação | HTTP esperado | Efeito no monitor / no Worker |
+|:-----:|------|:-------------:|-------------------------------|
+| 1–3 | Gerar tokens | `200` | — |
+| 4 | Saldo de abertura de 1.000,00 em `@ontem` | `201` | Lançamentos: 1 linha. Worker: `consolidado em <ontem>`. Consolidado: `ontem` com acumulado **1000.00** |
+| 5 | Venda de 150,75 em `@hoje` | `201` | Hoje: créditos 150.75, acumulado **1150.75** |
+| 6 | Repetir a venda com a mesma `Idempotency-Key` | `200` (mesmo `id` do bloco 5) | **Nada muda** (RN17) |
+| 7 | Pagamento a fornecedor de 50,25 em `@hoje` | `201` | Hoje: débitos 50.25, resultado 100.50, acumulado **1100.50** |
+| 8 | Consultar saldo de hoje | `200` | Resposta: resultado **100.50**, acumulado **1100.50**, situação **Provisorio** |
+| 9 | Estornar o pagamento ao fornecedor | `201` | Novo lançamento `Estorno` do tipo `Credito`. Hoje: créditos 201.00, acumulado **1150.75** |
+| 10 | Estornar novamente | `422` | Nada muda (RN07) |
+| 11 | Lançador tentando fechar o dia | `403` | Nada muda (segregação de funções) |
+| 12 | Consolidador fecha até `@ontem` | `200` | `ultimo_fechamento` = `ontem` nos **dois** bancos |
+| 13 | Lançar em `@ontem` (dia fechado) | `422` | Nada muda (RN05) |
+| 14 | Ajuste de débito de 100,00 sobre o saldo de abertura | `201` | Ajuste registrado com data de **hoje** (RN08). Hoje: débitos 150.25, acumulado **1050.75** |
+| 15 | Saldo do período `@anteontem` a `@hoje` | `200` | Ver tabela abaixo |
+| 16 | Composição do saldo de hoje | `200` | 4 lançamentos: venda, fornecedor, estorno e ajuste |
+| 17 | Listar lançamentos | `200` | 5 lançamentos (inclui o saldo de abertura) |
+
+**Resultado esperado do bloco 15:**
+
+| Data | Créditos | Débitos | Resultado | Acumulado | Situação |
+|------|---------:|--------:|----------:|----------:|----------|
+| anteontem | 0.00 | 0.00 | 0.00 | 0.00 | Definitivo |
+| ontem | 1000.00 | 0.00 | 1000.00 | 1000.00 | **Definitivo** |
+| hoje | 201.00 | 150.25 | 50.75 | **1050.75** | Provisorio |
+
+Conferência do dia de hoje:
+- Créditos: venda 150,75 + estorno 50,25 = **201,00**
+- Débitos: fornecedor 50,25 + ajuste 100,00 = **150,25**
+- Acumulado: 1.000,00 (ontem) + 50,75 (resultado de hoje) = **1.050,75**
+
+`anteontem` aparece como definitivo porque o fechamento é cumulativo (RN10).
+
+**Estado do monitor ao final do cenário:**
+
+| Banco | Valor esperado |
+|-------|----------------|
+| Lançamentos | 5 linhas em `lancamento`; `outbox_pendente = 0`; `ultimo_fechamento = ontem` |
+| Consolidado | 2 linhas em `saldo_diario` (ontem e hoje); `lancamentos_consolidados = 5`; `ultimo_fechamento = ontem` |
+
+## 9. Cenário de resiliência: Worker parado (RNF01)
+
+Demonstra que o serviço de lançamentos continua disponível com o consolidado fora do ar, e que nenhum lançamento é perdido.
+
+| Passo | Ação | Resultado esperado |
+|:-----:|------|--------------------|
+| 1 | No terminal 2, parar o Worker (`Ctrl+C`) | Painel do RabbitMQ → **Queues and Streams** → `consolidado-saldos`: **Consumers: 0** |
+| 2 | Executar o **bloco 18** (venda de 200,00 em `@hoje`) | **`201 Created`**: a API de lançamentos responde normalmente |
+| 3 | Observar o monitor | Lançamentos: **6** linhas. Consolidado: **sem alteração** (`lancamentos_consolidados = 5`, acumulado de hoje **1050.75**) |
+| 4 | Observar o painel do RabbitMQ | Fila `consolidado-saldos`: **Ready: 1** (o evento aguarda o consumidor) |
+| 5 | Executar o **bloco 8** | Acumulado ainda **1050.75** (consistência eventual) |
+| 6 | No terminal 2, subir o Worker novamente | Log: `Lançamento ... consolidado em <hoje>` |
+| 7 | Observar o painel do RabbitMQ | Fila `consolidado-saldos`: **Ready: 0**, **Consumers: 1** |
+| 8 | Observar o monitor | `lancamentos_consolidados = 6`. Hoje: créditos 401.00, resultado 250.75, acumulado **1250.75** |
+| 9 | Executar o **bloco 8** (após 5 segundos) | Acumulado **1250.75** |
+
+O evento ficou retido na fila durável do RabbitMQ enquanto o Worker estava parado e foi processado assim que ele voltou, sem intervenção manual (RNF08).
+
+## 10. Cenário de resiliência: RabbitMQ parado (RNF07)
+
+Demonstra o outbox transacional: o evento é gravado junto com o lançamento e publicado quando o broker volta.
+
+| Passo | Ação | Resultado esperado |
+|:-----:|------|--------------------|
+| 1 | Em um terminal livre: `docker compose stop rabbitmq` | Os serviços registram erros de conexão (esperado; o MassTransit tenta reconectar) |
+| 2 | Executar o **bloco 19** (venda de 80,00 em `@hoje`) | **`201 Created`**: a API de lançamentos não depende do broker |
+| 3 | Observar o monitor | Lançamentos: **7** linhas e **`outbox_pendente = 1`**. Consolidado: sem alteração |
+| 4 | `docker compose start rabbitmq` | Serviços reconectam em alguns segundos |
+| 5 | Observar o monitor | **`outbox_pendente = 0`**, `lancamentos_consolidados = 7`. Hoje: créditos 481.00, resultado 330.75, acumulado **1330.75** |
+
+## 11. Encerramento
+
+1. Parar os serviços com `Ctrl+C` em cada terminal (inclusive o monitor).
+2. Remover a infraestrutura e os dados:
+
+```powershell
+docker compose down -v
+```
+
+Para repetir o roteiro no mesmo dia, sempre comece com `docker compose down -v`: as chaves de idempotência e o fechamento de `@ontem` permanecem gravados entre execuções.
+
+## 12. Solução de problemas
+
+| Sintoma | Causa provável | Solução |
+|---------|----------------|---------|
+| `error during connect ... dockerDesktopLinuxEngine` | Docker Desktop fechado | Abrir o Docker Desktop e aguardar "Engine running" |
+| `port is already allocated` ou `address already in use` | Porta ocupada (ex.: PostgreSQL instalado localmente na 5432) | Parar o serviço local ou alterar a porta no `docker-compose.yml` e na connection string |
+| `RestoreTask retornou false` ou pacote incompatível | SDK do .NET 11 em uso | Conferir se o `global.json` está na raiz e se `dotnet --version` mostra 10.0.x |
+| `HTTP0012: Unable to evaluate expression '...token'` | Bloco de token não executado na sessão | Executar novamente os blocos 1, 2 e 3 |
+| `401 Unauthorized` | Token ausente ou expirado (validade de 8 horas) | Executar novamente os blocos 1, 2 e 3 |
+| `422` no bloco 4 ou 5 | Datas do arquivo `.http` no futuro ou já fechadas | Ajustar `@anteontem`, `@ontem` e `@hoje` (seção 7.1) e recomeçar com `docker compose down -v` |
+| Saldo desatualizado na consulta | Cache de 5 segundos | Aguardar 5 segundos e consultar novamente |
+| Monitor exibe `relation ... does not exist` | Serviços ainda não iniciados | Iniciar os serviços (seção 6) |
