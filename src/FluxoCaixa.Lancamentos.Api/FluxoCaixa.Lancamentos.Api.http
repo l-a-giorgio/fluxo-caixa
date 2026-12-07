@@ -1,6 +1,0 @@
-@FluxoCaixa.Lancamentos.Api_HostAddress = http://localhost:5253
-
-GET {{FluxoCaixa.Lancamentos.Api_HostAddress}}/weatherforecast/
-Accept: application/json
-
-###

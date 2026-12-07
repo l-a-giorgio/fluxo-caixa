@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/FluxoCaixa.Consolidado.Api/FluxoCaixa.Consolidado.Api.csproj" />
     <Project Path="src/FluxoCaixa.Consolidado.Domain/FluxoCaixa.Consolidado.Domain.csproj" />
+    <Project Path="src/FluxoCaixa.Consolidado.Infrastructure/FluxoCaixa.Consolidado.Infrastructure.csproj" />
     <Project Path="src/FluxoCaixa.Consolidado.Worker/FluxoCaixa.Consolidado.Worker.csproj" />
     <Project Path="src/FluxoCaixa.Contracts/FluxoCaixa.Contracts.csproj" />
     <Project Path="src/FluxoCaixa.Lancamentos.Api/FluxoCaixa.Lancamentos.Api.csproj" />

@@ -1,0 +1,61 @@
+@baseUrl = http://localhost:5001
+
+### 1. Token do Lançador
+# @name tokenLancador
+POST {{baseUrl}}/dev/token
+Content-Type: application/json
+
+{ "usuario": "ana", "perfil": "Lancador" }
+
+### 2. Token do Consolidador
+# @name tokenConsolidador
+POST {{baseUrl}}/dev/token
+Content-Type: application/json
+
+{ "usuario": "bruno", "perfil": "Consolidador" }
+
+### 3. Registrar crédito
+# @name registro
+POST {{baseUrl}}/api/lancamentos
+Authorization: Bearer {{tokenLancador.response.body.$.token}}
+Content-Type: application/json
+Idempotency-Key: venda-001
+
+{ "tipo": "Credito", "valor": 150.75, "dataCompetencia": "2026-12-07", "descricao": "Venda balcão" }
+
+### 4. Repetir a mesma requisição (idempotência: deve devolver 200 com o mesmo lançamento)
+POST {{baseUrl}}/api/lancamentos
+Authorization: Bearer {{tokenLancador.response.body.$.token}}
+Content-Type: application/json
+Idempotency-Key: venda-001
+
+{ "tipo": "Credito", "valor": 150.75, "dataCompetencia": "2026-12-07", "descricao": "Venda balcão" }
+
+### 5. Estornar
+POST {{baseUrl}}/api/lancamentos/{{registro.response.body.$.id}}/estorno
+Authorization: Bearer {{tokenLancador.response.body.$.token}}
+
+### 6. Listar lançamentos
+GET {{baseUrl}}/api/lancamentos?de=2026-12-01&ate=2026-12-07
+Authorization: Bearer {{tokenLancador.response.body.$.token}}
+
+### 7. Lançador tentando fechar o dia (deve dar 403)
+POST {{baseUrl}}/api/fechamentos
+Authorization: Bearer {{tokenLancador.response.body.$.token}}
+Content-Type: application/json
+
+{ "data": "2026-12-06" }
+
+### 8. Consolidador fechando até ontem
+POST {{baseUrl}}/api/fechamentos
+Authorization: Bearer {{tokenConsolidador.response.body.$.token}}
+Content-Type: application/json
+
+{ "data": "2026-12-06" }
+
+### 9. Lançar em dia fechado (deve dar 422 depois do bloco 8)
+POST {{baseUrl}}/api/lancamentos
+Authorization: Bearer {{tokenLancador.response.body.$.token}}
+Content-Type: application/json
+
+{ "tipo": "Debito", "valor": 50, "dataCompetencia": "2026-12-05", "descricao": "Fornecedor" }

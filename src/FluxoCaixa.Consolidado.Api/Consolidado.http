@@ -1,0 +1,21 @@
+@lancamentos = http://localhost:5001
+@consolidado = http://localhost:5002
+
+### 1. Token (gerado pela API de Lançamentos, válido nas duas)
+# @name token
+POST {{lancamentos}}/dev/token
+Content-Type: application/json
+
+{ "usuario": "carla", "perfil": "Auditor" }
+
+### 2. Saldo de hoje
+GET {{consolidado}}/api/saldos/2026-12-07
+Authorization: Bearer {{token.response.body.$.token}}
+
+### 3. Saldo da semana
+GET {{consolidado}}/api/saldos?de=2026-12-01&ate=2026-12-07
+Authorization: Bearer {{token.response.body.$.token}}
+
+### 4. Composição do saldo de hoje
+GET {{consolidado}}/api/saldos/2026-12-07/composicao
+Authorization: Bearer {{token.response.body.$.token}}
